@@ -25,6 +25,15 @@ from bili_core import (API, HERE, UA_WEB, Cred, app_resource_page, bv_to_av,
 
 # 单个视频查询：公开详情接口的失效/不可见返回码
 INVALID_CODES = (62002, 62004, 62012, -404)
+# 收藏夹记录里的失效原因（attr）
+ATTR_LABELS = {
+    1: '其他',
+    2: '版权原因',
+    3: '违规内容',
+    5: '视频已失效',
+    9: 'UP主自行删除',
+    11: '已锁定',
+}
 # 封面下载目录（与名单、结果文件同在最外层）
 COVER_DIR_NAME = '封面'
 IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'}
@@ -103,9 +112,30 @@ def _block(label, text):
         print(f'  {line}')
 
 
+def _tag_name(tag):
+    """兼容字符串和字典两种标签格式。"""
+    if isinstance(tag, str):
+        return tag.strip()
+    if isinstance(tag, dict):
+        return str(tag.get('tag_name') or tag.get('name') or tag.get('title') or '').strip()
+    return ''
+
+
 def _tags_text(tags):
-    names = [str(t.get('tag_name') or '').strip() for t in tags or [] if isinstance(t, dict)]
-    return '、'.join(name for name in names if name)
+    names = [_tag_name(t) for t in tags or []]
+    return '、'.join(dict.fromkeys(name for name in names if name))
+
+
+def _record_tags(data):
+    """优先使用收藏夹记录自带的标签。"""
+    raw = []
+    for key in ('tags', 'new_tags', 'tag'):
+        value = data.get(key)
+        if isinstance(value, list):
+            raw.extend(value)
+        elif value:
+            raw.append(value)
+    return list(dict.fromkeys(name for name in (_tag_name(t) for t in raw) if name))
 
 
 def parse_video_input(text):
@@ -148,6 +178,13 @@ def print_video_module(data, tags, player, source, aid):
         data.get('copyright'), data.get('copyright')))
     if from_fav:
         _line('视频状态', '已失效（资料来自收藏夹恢复）')
+        attr = data.get('attr')
+        try:
+            attr = int(attr)
+        except (TypeError, ValueError):
+            attr = 0
+        if attr:
+            _line('失效原因', ATTR_LABELS.get(attr) or f'原因({attr})')
     else:
         _line('视频状态', '已失效' if data.get('is_invalid') else '正常')
     _line('发布时间', _time(pubdate))
@@ -283,6 +320,39 @@ def fetch_tags(client, aid, cid=None):
     if not isinstance(j, dict) or j.get('code') != 0:
         return []
     return j.get('data') or []
+
+
+def fetch_tags_by_bvid(client, bvid):
+    """按 bvid 取 TAG，作为 view/detail/tag 失败时的兜底（可绕过 412）。"""
+    bvid = str(bvid or '').strip()
+    if not bvid:
+        return []
+    try:
+        r = client.get(f'{API}/x/tag/archive/tags', params={'bvid': bvid}, timeout=15)
+        r.raise_for_status()
+        j = r.json()
+    except (requests.RequestException, ValueError):
+        return []
+    if not isinstance(j, dict) or j.get('code') != 0:
+        return []
+    return [name for name in (_tag_name(t) for t in (j.get('data') or [])) if name]
+
+
+def fetch_reply_count(client, aid):
+    """评论数兜底：失效视频的收藏夹记录不一定带 reply。"""
+    try:
+        r = client.get(f'{API}/x/v2/reply/count',
+                       params={'oid': aid, 'type': 1}, timeout=15)
+        r.raise_for_status()
+        j = r.json()
+    except (requests.RequestException, ValueError):
+        return None
+    if not isinstance(j, dict) or j.get('code') != 0:
+        return None
+    try:
+        return int((j.get('data') or {}).get('count') or 0)
+    except (TypeError, ValueError):
+        return None
 
 
 def fetch_up_card(client, mid):
@@ -578,8 +648,22 @@ def query_one_video(client, cred, aid):
     else:
         cid = (data.get('ugc') or {}).get('first_cid') or data.get('cid')
         card = fetch_up_card(client, (data.get('upper') or {}).get('mid'))
-        tags = fetch_tags(client, aid, cid)
+        tags = _record_tags(data)
+        if not tags:
+            tags = fetch_tags(client, aid, cid)
+        if not tags:
+            tags = fetch_tags_by_bvid(client, data.get('bvid') or data.get('bv_id'))
         player = fetch_player_info(client, aid, cid)
+    stats = data.get('stat') if isinstance(data.get('stat'), dict) and data.get('stat') else None
+    if stats is None:
+        stats = data.get('cnt_info') if isinstance(data.get('cnt_info'), dict) else None
+    if stats is None:
+        stats = {}
+        data['stat'] = stats
+    if not stats.get('reply'):
+        count = fetch_reply_count(client, aid)
+        if count:
+            stats['reply'] = count
     print_video_module(data, tags, player, source, aid)
     print_up_module(data, card)
     url = cover_url(data)
