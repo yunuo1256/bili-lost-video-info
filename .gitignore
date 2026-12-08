@@ -5,11 +5,14 @@ __pycache__/
 .venv/
 venv/
 
-# 登录凭证（含 SESSDATA/access_key，严禁提交）
+# 登录凭证与二维码（含 SESSDATA/access_key，严禁提交）
 bili_session.json
 bili_login_qr.png
 
-# 运行时产生的进度与结果
+# 查询下载的封面
+封面/
+
+# 旧版本批量功能遗留文件
 fav_progress.json
 fav_result.csv
 fav_success.txt
@@ -25,11 +28,7 @@ recover_missing.txt
 检测进度.json
 已查询AV号.txt
 无法判断.txt
-
-# 个人数据目录
 查询结果/
-封面/
-channels.json
 
 # 系统与编辑器
 .DS_Store

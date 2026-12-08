@@ -17,7 +17,7 @@ def run(*args):
 
 def have_login():
     """凭证文件存在且 SESSDATA/access_key 有效时返回 True。"""
-    return run('-c', 'from bili_batch_fav import Cred; import sys; '
+    return run('-c', 'from bili_core import Cred; import sys; '
                      'sys.exit(0 if Cred.load().valid() else 1)') == 0
 
 
@@ -25,7 +25,7 @@ def do_login():
     """扫码登录，返回是否登录成功。"""
     print('\n现在打开扫码登录：请用手机 B 站 App 扫码，并在手机上点「确认登录」。')
     try:
-        rc = run('bili_batch_fav.py', 'login')
+        rc = run('bili_core.py', 'login')
         if rc:
             print(f'\n登录程序退出码 {rc}。')
     except KeyboardInterrupt:

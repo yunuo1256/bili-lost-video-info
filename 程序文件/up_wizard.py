@@ -16,8 +16,8 @@ from datetime import datetime
 
 import requests
 
-from bili_batch_fav import (API, HERE, UA_WEB, Cred, app_resource_page, bv_to_av,
-                            normalize_app_record, meta_score)
+from bili_core import (API, HERE, UA_WEB, Cred, app_resource_page, bv_to_av,
+                       normalize_app_record, meta_score)
 
 
 
