@@ -2,6 +2,9 @@
 
 [![Python](https://img.shields.io/badge/python-3.8%2B-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Download](https://img.shields.io/github/v/release/yunuo1256/bili-lost-video-info)](https://github.com/yunuo1256/bili-lost-video-info/releases/latest)
+
+> **直接下载使用**：[前往 Releases 下载最新版压缩包](https://github.com/yunuo1256/bili-lost-video-info/releases/latest)，解压后即可运行。
 
 一个本地运行的 Python 工具：**输入失效视频的 av 号 / BV 号，查询该视频的相关信息**。
 
