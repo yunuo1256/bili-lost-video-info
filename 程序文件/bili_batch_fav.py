@@ -71,10 +71,10 @@ av 号必须先被收进某个收藏夹（先跑 auto / run）。
 
 产出（--out 目录，默认脚本同目录）
   recovered_meta.json   元数据缓存（断点续传，--refresh 强制重扫）
-  recovered_meta.csv    全量：aid / 标题 / UP主 / mid / BV / 封面 / 时长
+  recovered_meta.csv    全量：aid / 标题 / 简介 / UP主 / mid / BV / 封面 / 时长
   up_stats.txt          每个 UP 主各多少条
   up_matched.txt        匹配目标 UP 主的 av 号（可直接当收藏列表用）
-  up_matched.csv        同上 + 恢复出的标题
+  up_matched.csv        同上 + 恢复出的标题与简介
   recover_missing.txt   范围内但没恢复到的 aid（通常尚未收藏）
 
 常用参数
@@ -1199,6 +1199,7 @@ def normalize_app_record(rec: dict, media_id: str) -> dict | None:
     return {
         "aid": int(oid),
         "title": str(rec.get("title") or "").strip(),
+        "intro": str(rec.get("intro") or rec.get("desc") or "").strip(),
         "up_name": str(upper.get("name") or "").strip(),
         "up_mid": str(upper.get("mid") or "").strip(),
         "cover": str(rec.get("cover") or "").strip(),
@@ -1310,12 +1311,12 @@ def cmd_recover(args, ids: list[tuple[int, str]], bili: Bili, cred: Cred) -> Non
 
     with (out / "recovered_meta.csv").open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["aid", "av", "title", "up_name", "up_mid", "bvid",
+        w.writerow(["aid", "av", "title", "intro", "up_name", "up_mid", "bvid",
                     "is_invalid", "duration", "cover", "media_id"])
         for k in sorted(scope, key=int):
             v = scope[k]
-            w.writerow([k, f"av{k}", v.get("title", ""), v.get("up_name", ""),
-                        v.get("up_mid", ""), v.get("bvid", ""),
+            w.writerow([k, f"av{k}", v.get("title", ""), v.get("intro", ""),
+                        v.get("up_name", ""), v.get("up_mid", ""), v.get("bvid", ""),
                         v.get("is_invalid", ""), v.get("duration", 0),
                         v.get("cover", ""), v.get("media_id", "")])
 
@@ -1356,11 +1357,12 @@ def cmd_recover(args, ids: list[tuple[int, str]], bili: Bili, cred: Cred) -> Non
         "".join(f"av{k}\n" for k in matched), encoding="utf-8")
     with (out / "up_matched.csv").open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["aid", "av", "title", "up_name", "up_mid", "bvid", "cover"])
+        w.writerow(["aid", "av", "title", "intro", "up_name", "up_mid", "bvid", "cover"])
         for k in matched:
             v = scope[k]
-            w.writerow([k, f"av{k}", v.get("title", ""), v.get("up_name", ""),
-                        v.get("up_mid", ""), v.get("bvid", ""), v.get("cover", "")])
+            w.writerow([k, f"av{k}", v.get("title", ""), v.get("intro", ""),
+                        v.get("up_name", ""), v.get("up_mid", ""), v.get("bvid", ""),
+                        v.get("cover", "")])
     label = up_mid or ", ".join(names)
     print(f"\n=== 匹配 UP 主「{label}」: {len(matched)} 条 ===")
     for k in matched[:10]:

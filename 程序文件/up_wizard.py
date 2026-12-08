@@ -39,6 +39,17 @@ def _first(*values):
     return None
 
 
+def _desc(data):
+    """取视频简介：优先 desc / intro，兼容新版 desc_v2 结构。"""
+    text = _first(data.get('desc'), data.get('intro'))
+    if text:
+        return text
+    parts = [str(item.get('raw_text') or '').strip()
+             for item in (data.get('desc_v2') or [])
+             if isinstance(item, dict) and item.get('raw_text')]
+    return '\n'.join(parts)
+
+
 def _num(value):
     try:
         return f'{int(value):,}'
@@ -146,7 +157,7 @@ def print_video_module(data, tags, player, source, aid):
     if dimension.get('width') and dimension.get('height'):
         _line('分辨率', f"{dimension['width']}×{dimension['height']}")
     _line('分P数量', _num(videos))
-    _block('简介', _first(data.get('desc'), data.get('intro')))
+    _block('简介', _desc(data))
 
     _line('播放量', _num(_first(stats.get('view'), stats.get('play'))))
     _line('弹幕数', _num(stats.get('danmaku')))
