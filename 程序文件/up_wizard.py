@@ -16,8 +16,8 @@ from datetime import datetime
 
 import requests
 
-from bili_core import (API, HERE, UA_WEB, Cred, app_resource_page, bv_to_av,
-                       normalize_app_record, meta_score)
+from bili_core import (API, HERE, UA_WEB, Cred, app_resource_page, av_to_bv,
+                       bv_to_av, normalize_app_record, meta_score)
 
 
 
@@ -169,7 +169,8 @@ def print_video_module(data, tags, player, source, aid):
 
     print('\n【视频信息】')
     _line('AV号', f'av{aid}' if aid else None)
-    _line('BV号', _first(data.get('bvid'), data.get('bv_id')))
+    _line('BV号', _first(data.get('bvid'), data.get('bv_id'),
+                         av_to_bv(aid) if aid else None))
     _line('标题', data.get('title'))
     _line('视频链接', f'https://www.bilibili.com/video/av{aid}' if aid else None)
     _line('封面', _first(data.get('pic'), data.get('cover')))
@@ -194,7 +195,11 @@ def print_video_module(data, tags, player, source, aid):
     if dimension.get('width') and dimension.get('height'):
         _line('分辨率', f"{dimension['width']}×{dimension['height']}")
     _line('分P数量', _num(videos))
-    _block('简介', _desc(data))
+    desc = _desc(data)
+    if desc:
+        _block('简介', desc)
+    else:
+        _line('简介', '未获取到（该视频可能未保留简介）')
 
     _line('播放量', _num(_first(stats.get('view'), stats.get('play'))))
     _line('弹幕数', _num(stats.get('danmaku')))
@@ -353,6 +358,55 @@ def fetch_reply_count(client, aid):
         return int((j.get('data') or {}).get('count') or 0)
     except (TypeError, ValueError):
         return None
+
+
+def fetch_web_fav_item(client, media_id, aid, pages=3, page_size=20):
+    """读取 Web 收藏夹列表，返回目标 aid 的原始记录。
+
+    APP 收藏夹接口不一定返回简介和 attr，Web 收藏夹列表通常更完整。
+    """
+    aid = str(aid)
+    for pn in range(1, pages + 1):
+        params = {
+            'media_id': str(media_id), 'pn': pn, 'ps': page_size,
+            'keyword': '', 'order': 'mtime', 'type': 0, 'tid': 0,
+            'platform': 'web',
+        }
+        try:
+            r = client.get(f'{API}/x/v3/fav/resource/list', params=params, timeout=15)
+            r.raise_for_status()
+            j = r.json()
+        except (requests.RequestException, ValueError):
+            return None
+        if not isinstance(j, dict) or j.get('code') != 0:
+            return None
+        data = j.get('data') or {}
+        for media in data.get('medias') or []:
+            if str(media.get('id')) == aid:
+                return media
+        if not data.get('has_more'):
+            break
+    return None
+
+
+def merge_fav_records(primary, extra):
+    """用 Web 收藏夹记录补全 APP 记录缺失的字段（简介、attr、pubtime 等）。"""
+    if not isinstance(extra, dict):
+        return primary
+    merged = dict(primary)
+    for key, value in extra.items():
+        if value in (None, '', [], {}):
+            continue
+        if key not in merged or merged[key] in (None, '', [], {}, 0):
+            merged[key] = value
+    for key in ('cnt_info', 'upper', 'ugc'):
+        if isinstance(extra.get(key), dict):
+            base = dict(extra[key])
+            for k, v in (primary.get(key) or {}).items():
+                if v not in (None, '', 0):
+                    base[k] = v
+            merged[key] = base
+    return merged
 
 
 def fetch_up_card(client, mid):
@@ -541,6 +595,14 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
             # 本轮没拿到完整 UP 主：通知前端实时显示重试次数（成功时已 break，不会到这里）
             if on_retry:
                 on_retry(attempt, FAV_RETRY_TIMES)
+        # APP 记录缺少简介/attr 时，用 Web 收藏夹列表补全
+        if best_raw:
+            for _ in range(3):
+                web_item = fetch_web_fav_item(client, folder_id, aid)
+                if web_item:
+                    best_raw = merge_fav_records(best_raw, web_item)
+                    break
+                time.sleep(1.2)
     finally:
         try:
             remove_from_folder(client, cred, aid, folder_id)

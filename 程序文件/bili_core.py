@@ -77,6 +77,26 @@ def bv_to_av(bvid: str) -> int | None:
     return (tmp & BV_MASK) ^ BV_XOR
 
 
+def av_to_bv(aid: int | str) -> str | None:
+    """把 avid 转换成 BV1xxxxxxxxx（纯本地计算，不联网）。"""
+    try:
+        aid = int(aid)
+    except (TypeError, ValueError):
+        return None
+    if aid < 0:
+        return None
+    chars = list("BV1000000000")
+    idx = len(chars) - 1
+    tmp = ((1 << 51) | aid) ^ BV_XOR
+    while tmp > 0 and idx > 2:
+        chars[idx] = BV_ALPHABET[tmp % 58]
+        tmp //= 58
+        idx -= 1
+    chars[3], chars[9] = chars[9], chars[3]
+    chars[4], chars[7] = chars[7], chars[4]
+    return "".join(chars)
+
+
 def atomic_json(path: Path, data: dict) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
