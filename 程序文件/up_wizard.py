@@ -23,9 +23,7 @@ from bili_core import (API, HERE, UA_WEB, Cred, app_resource_page, av_to_bv,
 
 
 
-# 单个视频查询：公开详情接口的失效/不可见返回码
-INVALID_CODES = (62002, 62004, 62012, -404)
-# 收藏夹记录里的失效原因（attr）
+# 单个视频查询：公开详情接口拿不到时，统一转收藏夹恢复通道
 ATTR_LABELS = {
     1: '其他',
     2: '版权原因',
@@ -590,7 +588,8 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
                 m, raw = found
                 if best is None or meta_score(m) > meta_score(best):
                     best, best_raw = m, raw
-                if best.get('up_name'):     # 拿到 UP 主才成功，否则继续等字段补齐
+                # 有标题就说明记录已恢复；UP 主字段最多再等 3 轮，避免 30 轮空转
+                if best.get('up_name') or (best.get('title') and attempt >= 3):
                     break
             # 本轮没拿到完整 UP 主：通知前端实时显示重试次数（成功时已 break，不会到这里）
             if on_retry:
@@ -672,17 +671,20 @@ def fetch_public_data(client, aid):
     code = j.get('code')
     if code == 0:
         return (j.get('data') or {}), ''
-    if code in INVALID_CODES:
-        message = str(j.get('message') or '').strip()
-        detail = f'code={code}' + (f' {message}' if message and message != str(code) else '')
-        return None, detail
-    raise RuntimeError(f'详情接口 code={code}，未判为失效稿件')
+    message = str(j.get('message') or '').strip()
+    detail = f'code={code}' + (f' {message}' if message and message != str(code) else '')
+    # 不管是失效、不可见还是其他错误码，都先交给收藏夹恢复通道。
+    # 直接按错误码判失败，会漏掉 av1 这类“公开接口报错、但收藏夹仍有记录”的稿件。
+    return None, detail
 
 
 def query_one_video(client, cred, aid):
     """查询单个视频并输出全部信息；查到封面时询问是否下载。"""
     print(f'\n正在查询 av{aid} ...', flush=True)
-    data, reason = fetch_public_data(client, aid)
+    try:
+        data, reason = fetch_public_data(client, aid)
+    except (requests.RequestException, ValueError) as err:
+        data, reason = None, f'公开接口异常：{err}'
     source = '公开详情接口'
     if data is None:
         print(f'公开接口查不到（{reason}），尝试临时收藏恢复（需要登录） ...', flush=True)
@@ -700,8 +702,8 @@ def query_one_video(client, cred, aid):
             return
         data = record
         source = '失效稿件恢复（APP 收藏夹接口）'
-        if not meta.get('up_name'):
-            print('提示：恢复到的记录可能不完整（UP 主字段为空）。')
+        if not meta or not meta.get('up_name'):
+            print('提示：部分字段未恢复（UP 主为空），其余已获取的信息仍会显示。')
     if source == '公开详情接口':
         card, tags = fetch_public_extras(client, aid)
         if not card:
