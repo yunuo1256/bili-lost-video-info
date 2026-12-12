@@ -380,10 +380,99 @@ def fetch_web_fav_item(client, media_id, aid, pages=3, page_size=20):
             return None
         data = j.get('data') or {}
         for media in data.get('medias') or []:
-            if str(media.get('id')) == aid:
+            if str(media.get('id') or media.get('aid')) == aid:
                 return media
         if not data.get('has_more'):
             break
+    return None
+
+
+def fetch_resource_info(client, cred, aid):
+    """按资源 ID 直接查收藏夹资源信息。
+
+    有些稿件（如 av1）能收藏、但不会出现在收藏夹列表里；这个接口仍可能返回
+    标题、UP 主、封面等元数据。
+    """
+    payload = {'resources': f'{aid}:2'}
+    for method in ('get', 'post'):
+        try:
+            if method == 'get':
+                r = client.get(f'{API}/x/v3/fav/resource/infos',
+                               params=payload, timeout=15)
+            else:
+                r = client.post(f'{API}/x/v3/fav/resource/infos',
+                                data={**payload, 'csrf': cred.csrf if cred else ''},
+                                timeout=15)
+            r.raise_for_status()
+            j = r.json()
+        except (requests.RequestException, ValueError):
+            continue
+        if not isinstance(j, dict) or j.get('code') != 0:
+            continue
+        data = j.get('data') or []
+        if isinstance(data, dict):
+            data = data.get('list') or data.get('medias') or []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get('id') or item.get('aid')) == str(aid):
+                return item
+    return None
+
+
+def list_own_folders(client, mid):
+    """列出当前账号创建的全部收藏夹。"""
+    if not mid:
+        return []
+    try:
+        r = client.get(f'{API}/x/v3/fav/folder/created/list-all',
+                       params={'up_mid': str(mid)}, timeout=15)
+        r.raise_for_status()
+        j = r.json()
+    except (requests.RequestException, ValueError):
+        return []
+    if not isinstance(j, dict) or j.get('code') != 0:
+        return []
+    data = j.get('data') or {}
+    if isinstance(data, list):
+        return data
+    return data.get('list') or []
+
+
+def fetch_folder_ids(client, media_id):
+    """取一个收藏夹内的全部资源 ID。"""
+    try:
+        r = client.get(f'{API}/x/v3/fav/resource/ids',
+                       params={'media_id': str(media_id)}, timeout=15)
+        r.raise_for_status()
+        j = r.json()
+    except (requests.RequestException, ValueError):
+        return []
+    if not isinstance(j, dict) or j.get('code') != 0:
+        return []
+    return j.get('data') or []
+
+
+def find_in_existing_folders(client, cred, aid):
+    """临时夹恢复不到时，扫描已有收藏夹，找“加不进临时夹但已收藏”的稿件。"""
+    info = fetch_resource_info(client, cred, aid)
+    if info:
+        return info
+    for folder in list_own_folders(client, cred.mid)[:50]:
+        if not isinstance(folder, dict) or not folder.get('media_count'):
+            continue
+        fid = folder.get('id')
+        if not fid:
+            continue
+        ids = fetch_folder_ids(client, fid)
+        if not any(str(item.get('id')) == str(aid)
+                   for item in ids if isinstance(item, dict)):
+            continue
+        info = fetch_resource_info(client, cred, aid)
+        if not info:
+            info = fetch_web_fav_item(client, fid, aid, pages=10)
+        if info:
+            return info
     return None
 
 
@@ -590,6 +679,19 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
                     best, best_raw = m, raw
                 # 有标题就说明记录已恢复；UP 主字段最多再等 3 轮，避免 30 轮空转
                 if best.get('up_name') or (best.get('title') and attempt >= 3):
+                    break
+            # APP 列表里没有目标：第 3 轮试 Web 列表，第 5 轮扫描已有收藏夹
+            if not best_raw and attempt == 3:
+                web_item = fetch_web_fav_item(client, folder_id, aid)
+                if web_item:
+                    best_raw = web_item
+                    best = normalize_app_record(web_item, str(folder_id)) or {'aid': aid}
+                    break
+            if not best_raw and attempt == 5:
+                existing = find_in_existing_folders(client, cred, aid)
+                if existing:
+                    best_raw = existing
+                    best = normalize_app_record(existing, str(folder_id)) or {'aid': aid}
                     break
             # 本轮没拿到完整 UP 主：通知前端实时显示重试次数（成功时已 break，不会到这里）
             if on_retry:

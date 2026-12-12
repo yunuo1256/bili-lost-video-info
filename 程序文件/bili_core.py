@@ -267,21 +267,21 @@ def app_resource_page(s: requests.Session, media_id: str, pn: int,
 
 
 def normalize_app_record(rec: dict, media_id: str) -> dict | None:
-    """把 APP 记录归一化为元数据字典。"""
-    oid = str(rec.get("oid") or rec.get("id") or "").strip()
+    """把 APP / Web 收藏夹记录归一化为元数据字典。"""
+    oid = str(rec.get("oid") or rec.get("id") or rec.get("aid") or "").strip()
     if not oid.isdigit():
         return None
-    upper = rec.get("upper") or {}
+    upper = rec.get("upper") or rec.get("owner") or {}
     return {
         "aid": int(oid),
         "title": str(rec.get("title") or "").strip(),
         "intro": str(rec.get("intro") or rec.get("desc") or "").strip(),
         "up_name": str(upper.get("name") or "").strip(),
         "up_mid": str(upper.get("mid") or "").strip(),
-        "cover": str(rec.get("cover") or "").strip(),
+        "cover": str(rec.get("cover") or rec.get("pic") or "").strip(),
         "duration": int(rec.get("duration") or 0),
         "bvid": str(rec.get("bvid") or rec.get("bv_id") or "").strip(),
-        "is_invalid": bool(rec.get("is_invalid")),
+        "is_invalid": bool(rec.get("is_invalid") or rec.get("attr")),
         "media_id": str(media_id),
         "fav_time": rec.get("fav_time") or 0,
     }
