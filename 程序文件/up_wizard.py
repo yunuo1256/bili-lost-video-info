@@ -96,6 +96,22 @@ def _time(timestamp):
         return None
 
 
+def _date(timestamp):
+    text = _time(timestamp)
+    return text.split(' ')[0] if text else None
+
+
+def _recovery_level(data):
+    """按核心字段是否齐全，区分“完整恢复”和“部分恢复”。"""
+    title = str(data.get('title') or '').strip()
+    has_title = bool(title and title != '已失效视频')
+    has_cover = bool(data.get('cover') or data.get('pic'))
+    upper = data.get('upper') or data.get('owner') or {}
+    has_up = bool(upper.get('name'))
+    duration = data.get('duration') or 0
+    return '完整恢复' if (has_title and has_cover and has_up and duration) else '部分恢复'
+
+
 def _line(label, value):
     if value not in (None, '', [], {}):
         print(f'{label}：{value}')
@@ -176,14 +192,20 @@ def print_video_module(data, tags, player, source, aid):
     _line('版权类型', {1: '原创', 2: '转载', 3: '未填写'}.get(
         data.get('copyright'), data.get('copyright')))
     if from_fav:
-        _line('视频状态', '已失效（资料来自收藏夹恢复）')
+        recover_source = data.get('_recover_source') or '收藏夹'
+        _line('视频状态', f'已失效（{recover_source}恢复，{_recovery_level(data)}）')
         attr = data.get('attr')
         try:
             attr = int(attr)
         except (TypeError, ValueError):
             attr = 0
         if attr:
-            _line('失效原因', ATTR_LABELS.get(attr) or f'原因({attr})')
+            _line('失效原因', ATTR_LABELS.get(attr, '其他'))
+        elif data.get('_recover_source') != '公开接口':
+            _line('失效原因', '其他')
+        if data.get('_folder_title'):
+            _line('收藏夹', data.get('_folder_title'))
+            _line('收藏时间', _date(data.get('fav_time')))
     else:
         _line('视频状态', '已失效' if data.get('is_invalid') else '正常')
     _line('发布时间', _time(pubdate))
@@ -264,11 +286,14 @@ def print_video_module(data, tags, player, source, aid):
 
 def print_up_module(data, card):
     """按普通用户能看懂的字段输出 UP 主信息。"""
-    print(f'\n{SEPARATOR}\n')
-    print('【UP主信息】')
     owner = data.get('owner') or data.get('upper') or {}
     card_data = card or {}
     inner = card_data.get('card') or card_data
+    if not owner and not inner:
+        print(f'\n{SEPARATOR}\n\n【UP主信息】\n未获取到 UP 主信息')
+        return
+    print(f'\n{SEPARATOR}\n')
+    print('【UP主信息】')
     _line('昵称', _first(inner.get('name'), owner.get('name')))
     _line('UID', _first(inner.get('mid'), owner.get('mid')))
     _line('头像', _first(inner.get('face'), owner.get('face')))
@@ -457,6 +482,7 @@ def find_in_existing_folders(client, cred, aid):
     """临时夹恢复不到时，扫描已有收藏夹，找“加不进临时夹但已收藏”的稿件。"""
     info = fetch_resource_info(client, cred, aid)
     if info:
+        info['_recover_source'] = '收藏夹'
         return info
     for folder in list_own_folders(client, cred.mid)[:50]:
         if not isinstance(folder, dict) or not folder.get('media_count'):
@@ -472,6 +498,8 @@ def find_in_existing_folders(client, cred, aid):
         if not info:
             info = fetch_web_fav_item(client, fid, aid, pages=10)
         if info:
+            info['_recover_source'] = '已有收藏夹'
+            info['_folder_title'] = folder.get('title')
             return info
     return None
 
@@ -675,6 +703,8 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
                 time.sleep(0.3)
             if found:
                 m, raw = found
+                if isinstance(raw, dict):
+                    raw.setdefault('_recover_source', 'APP收藏夹')
                 if best is None or meta_score(m) > meta_score(best):
                     best, best_raw = m, raw
                 # 有标题就说明记录已恢复；UP 主字段最多再等 3 轮，避免 30 轮空转
@@ -684,6 +714,8 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
             if not best_raw and attempt == 3:
                 web_item = fetch_web_fav_item(client, folder_id, aid)
                 if web_item:
+                    if isinstance(web_item, dict):
+                        web_item['_recover_source'] = 'Web收藏夹'
                     best_raw = web_item
                     best = normalize_app_record(web_item, str(folder_id)) or {'aid': aid}
                     break
@@ -800,10 +832,18 @@ def query_one_video(client, cred, aid):
             meta, record = search_fav_record(client, cred, aid, folder_id, on_retry)
             print()
         if not record:
-            print(f'av{aid} 未能从接口获取到信息（失效稿件可能已被彻底删除）。')
-            return
-        data = record
-        source = '失效稿件恢复（APP 收藏夹接口）'
+            card, _ = fetch_public_extras(client, aid)
+            owner = (card or {}).get('card') or {}
+            if not owner:
+                print(f'av{aid} 未能从接口获取到信息（失效稿件可能已被彻底删除）。')
+                return
+            data = {'owner': owner, 'is_invalid': True,
+                    '_recover_source': '公开接口'}
+            source = '失效稿件恢复（部分）'
+            meta = {'up_name': owner.get('name')}
+        else:
+            data = record
+            source = '失效稿件恢复'
         if not meta or not meta.get('up_name'):
             print('提示：部分字段未恢复（UP 主为空），其余已获取的信息仍会显示。')
     if source == '公开详情接口':
