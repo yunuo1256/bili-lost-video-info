@@ -668,7 +668,7 @@ def remove_from_folder(client, cred, aid, folder_id):
 
 
 
-FAV_RETRY_TIMES = 30   # 失效稿件恢复失败后的重试次数
+FAV_RETRY_TIMES = 10   # 失效稿件恢复失败后的重试次数
 
 
 def search_fav_record(client, cred, aid, folder_id, on_retry=None):
@@ -707,7 +707,7 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
                     raw.setdefault('_recover_source', 'APP收藏夹')
                 if best is None or meta_score(m) > meta_score(best):
                     best, best_raw = m, raw
-                # 有标题就说明记录已恢复；UP 主字段最多再等 3 轮，避免 30 轮空转
+                # 有标题就说明记录已恢复；UP 主字段最多再等 3 轮，避免 10 轮空转
                 if best.get('up_name') or (best.get('title') and attempt >= 3):
                     break
             # APP 列表里没有目标：第 3 轮试 Web 列表，第 5 轮扫描已有收藏夹
