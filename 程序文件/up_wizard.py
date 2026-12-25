@@ -668,7 +668,8 @@ def remove_from_folder(client, cred, aid, folder_id):
 
 
 
-FAV_RETRY_TIMES = 10   # 失效稿件恢复失败后的重试次数
+FAV_RETRY_TIMES = 10   # 失效稿件正常模式（APP 收藏夹）重试次数
+WEB_RETRY_TIMES = 10   # 正常模式全部失败后，Web 模式重试次数
 
 
 def search_fav_record(client, cred, aid, folder_id, on_retry=None):
@@ -680,14 +681,16 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
        专用夹里也可能残留上一条(移除异步生效)，目标被挤到后面的页。
        因此逐页翻找(最多 5 页)，而不是只查第 1 页。
     2) APP 接口偶发整页空返回：同一稿件可能前几次查不到、后面才出现
-       （实测 av81604833 第 3 次才返回 UP 主）。因此失败后最多重试
-       FAV_RETRY_TIMES 次，每次约 2 秒，而不是一次就判失败。
+       （实测 av81604833 第 3 次才返回 UP 主）。因此先让正常模式完整重试
+       FAV_RETRY_TIMES 次；全部失败后才开启 WEB_RETRY_TIMES 次 Web 模式查询，
+       避免正常模式还没查完就提前跳到 Web 导致恢复来源变成 Web 收藏夹。
     on_retry(attempt, total)：每次失败后回调，用于前端实时显示重试次数。
     """
     add_to_folder(client, cred, aid, folder_id)
     best = None            # 信息最全的一条记录（可能 UP 主当时还为空）
     best_raw = None
     try:
+        # 正常模式：APP 收藏夹接口，最多重试 FAV_RETRY_TIMES 次
         for attempt in range(1, FAV_RETRY_TIMES + 1):
             time.sleep(min(6, 2 + (attempt - 1) * 0.25) + random.uniform(0, 0.4))
             found = None
@@ -710,8 +713,14 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
                 # 有标题就说明记录已恢复；UP 主字段最多再等 3 轮，避免 10 轮空转
                 if best.get('up_name') or (best.get('title') and attempt >= 3):
                     break
-            # APP 列表里没有目标：第 3 轮试 Web 列表，第 5 轮扫描已有收藏夹
-            if not best_raw and attempt == 3:
+            # 本轮没拿到完整 UP 主：通知前端实时显示重试次数（成功时已 break，不会到这里）
+            if on_retry:
+                on_retry(attempt, FAV_RETRY_TIMES)
+
+        # 正常模式全部失败：开启 Web 模式查询，最多重试 WEB_RETRY_TIMES 次
+        if not best_raw:
+            print(f'\n  正常模式 {FAV_RETRY_TIMES} 次均未查到，开启 Web 模式查询 ...', flush=True)
+            for attempt in range(1, WEB_RETRY_TIMES + 1):
                 web_item = fetch_web_fav_item(client, folder_id, aid)
                 if web_item:
                     if isinstance(web_item, dict):
@@ -719,17 +728,21 @@ def search_fav_record(client, cred, aid, folder_id, on_retry=None):
                     best_raw = web_item
                     best = normalize_app_record(web_item, str(folder_id)) or {'aid': aid}
                     break
-            if not best_raw and attempt == 5:
-                existing = find_in_existing_folders(client, cred, aid)
-                if existing:
-                    best_raw = existing
-                    best = normalize_app_record(existing, str(folder_id)) or {'aid': aid}
-                    break
-            # 本轮没拿到完整 UP 主：通知前端实时显示重试次数（成功时已 break，不会到这里）
-            if on_retry:
-                on_retry(attempt, FAV_RETRY_TIMES)
+                if on_retry:
+                    on_retry(attempt, WEB_RETRY_TIMES)
+                time.sleep(min(6, 2 + (attempt - 1) * 0.25) + random.uniform(0, 0.4))
+
+        # Web 模式也没找到：最后扫描已有收藏夹
+        if not best_raw:
+            existing = find_in_existing_folders(client, cred, aid)
+            if existing:
+                best_raw = existing
+                best = normalize_app_record(existing, str(folder_id)) or {'aid': aid}
+
         # APP 记录缺少简介/attr 时，用 Web 收藏夹列表补全
-        if best_raw:
+        if best_raw and isinstance(best_raw, dict) and (
+                not _first(best_raw.get('intro'), best_raw.get('desc'))
+                or 'attr' not in best_raw):
             for _ in range(3):
                 web_item = fetch_web_fav_item(client, folder_id, aid)
                 if web_item:
